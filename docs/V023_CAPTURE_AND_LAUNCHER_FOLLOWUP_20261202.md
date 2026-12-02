@@ -25,3 +25,9 @@ On the User Account Control prompt ("Do you want to allow this app to make chang
 
 ## Retest
 After explicitly choosing to build once, run build.cmd then run.cmd. From mirror use Win+Shift+S, drag and cancel/confirm. If fails: Ctrl+Alt+F10 before opening capture, test, toggle back. Report whether manual works, whether cursor visible, whether drag fails, whether selection result is wrong. Preserve native-session.log before restart; CaptureInput shortcut/overlay/yield/verified messages and CursorDiag reveal the stage. Recheck UAC and existing two passed cases. No build or local Windows verification performed remotely. C 4K still pending.
+
+## First closeout (owner QA, 2026-12-02)
+- System alert/UAC and direct screenshot: owner confirmed working. Earlier Win+L and Ctrl+Alt+Del results remain PASS. A/B first functional checkpoint accepted by owner.
+- Release build initially blocked by PowerShell parser error in build-release.ps1: the version regex anchor was corrupted and the remaining publish script duplicated. Restored the original single publish body and version-config validation; added parse-only guard before explicit release build. No change to accepted C# code.
+- Status: V023_AB_OWNER_QA_PASS / RELEASE_BUILD_RETRY_PENDING. C (4K) deferred to a later checkpoint per owner decision; not part of this initial v0.23.0 closeout. No 4K support claim. Keep gpt/workspace until local release build succeeds; no tag, release publish or main merge yet.
+- Source verification: one Publish-VqmExecutable function, one Compress-Archive command, original release body identical after newline normalization, complete version regex. PowerShell AST execution and build not run remotely (no PowerShell/Windows toolchain). User can rerun build-release.cmd after pulling.

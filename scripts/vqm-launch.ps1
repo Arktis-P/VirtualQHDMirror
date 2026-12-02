@@ -14,7 +14,14 @@ if ($version -notmatch '^\d+\.\d+\.\d+$' -or $legacy -notmatch '^\d+\.\d+(\.\d+)
 if ($Action -eq 'build') {
     if (Get-Process -Name VirtualQHDMirror,VirtualQHDMirror.Session -ErrorAction SilentlyContinue) { throw 'Stop the existing VQM setup and mirror session before building.' }
     if ($Mode -eq 'release') {
-        & (Join-Path $PSScriptRoot 'build-release.ps1') -Version $version -Runtime $runtime
+        $releaseScript = Join-Path $PSScriptRoot 'build-release.ps1'
+        $tokens = $null
+        $parseErrors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($releaseScript, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count -gt 0) {
+            throw ("Release script syntax check failed before build: " + (($parseErrors | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) -join '; '))
+        }
+        & $releaseScript -Version $version -Runtime $runtime
     } else {
         $stamp = Join-Path $root 'artifacts\qa-build-version.txt'
         if (Test-Path -LiteralPath $stamp) { Remove-Item -LiteralPath $stamp -Force }
