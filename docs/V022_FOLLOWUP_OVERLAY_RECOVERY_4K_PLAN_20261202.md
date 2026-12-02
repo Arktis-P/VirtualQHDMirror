@@ -139,3 +139,8 @@ Microsoft API 문서는 이번 갱신에서 온라인으로 재확인했다. Des
 
 ## 2026-12-02 — first v0.23.0 closeout decision (supersedes earlier release scope)
 Owner confirmed system alert recovery and screenshot operation. A/B accepted for initial v0.23.0 closeout; 4K (C) explicitly remains pending for a later development checkpoint, version to be determined. Initial release packaging retry pending after PowerShell syntax fix. No merge/tag/publish until package verification. P0 = investigation only; A/B = functional implementation. See `docs/V023_CAPTURE_AND_LAUNCHER_FOLLOWUP_20261202.md`.
+
+## 2026-12-02 — A/B closure and next version (current)
+- P0 complete; A and B owner QA accepted, release build reported successful, main merged via PR #2 and v0.23.0 publicly published with ZIP and SHA-256 asset. **A/B CLOSED**.
+- C (4K mirroring) is carried forward to **v0.23.1**, NOT_STARTED / awaiting owner instruction. Existing 4K investigation and acceptance criteria remain applicable; no implementation, version bump, build or driver changes at this checkpoint.
+- For the next start, use latest main and reuse gpt/workspace via fast-forward; preserve v0.23.0 package as the previous stable target. See `docs/V023_CAPTURE_AND_LAUNCHER_FOLLOWUP_20261202.md` for release evidence and handoff.

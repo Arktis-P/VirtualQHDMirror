@@ -38,3 +38,11 @@ After explicitly choosing to build once, run build.cmd then run.cmd. From mirror
 - Status: **V023_OWNER_QA_AND_BUILD_REPORTED_PASS / READY_FOR_LOCAL_RELEASE_UPLOAD**. Local release assets are not accessible to the remote agent; independent artifact validation and release publication are pending.
 - Docs-only changes after the accepted build: release notes and README in English, Korean and Japanese. No rebuild needed for these source documentation edits.
 - After main integration, upload the existing local ZIP and SHA-256 using GitHub Releases or gh CLI. Verify the checksum and target the merged main commit. Do not force-add artifacts or publish an empty release.
+
+## Final A/B closure — 2026-12-02
+- **V0230_RELEASE_PUBLISHED / AB_CLOSED**. Owner accepted A (system alert recovery) and B (screen capture input), reported local release build success, and requested closure.
+- GitHub release v0.23.0 verified public, non-draft, non-prerelease, and latest: https://github.com/Arktis-P/VirtualQHDMirror/releases/tag/v0.23.0
+- Published 2026-12-02 13:36:43 KST; tag points to merged main commit `fdbd738ad88289f9269566aa2728f45af63a58c3` (PR #2).
+- Uploaded assets: `VirtualQHDMirror-v0.23.0-win-x64.zip` (162023069 bytes), `VirtualQHDMirror-v0.23.0-win-x64.zip.sha256` (104 bytes). GitHub reports ZIP SHA-256 digest `fa93ed3927b5b25e8834489f12ce797c352d618ebfdf3df60e1c99a4403245ee`. Asset metadata verified; binary contents, checksum-file contents and independent package execution not verified remotely.
+- No installer for this version; retain v0.22.0 rollback package. No tag movement, rebuild, or release asset change.
+- Next checkpoint: **v0.23.1 / C — 4K mirroring, NOT_STARTED**. Start only on owner instruction, fast-forward existing gpt/workspace from latest main, then change development version to 0.23.1 and legacy package version/tag to 0.23.0/v0.23.0. Preserve QHD baseline; begin with driver mode discovery, 4K 30/60Hz feasibility, scaling/input and performance QA per existing plan. No intermediate builds or hosted CI.
