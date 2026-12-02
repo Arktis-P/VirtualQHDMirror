@@ -1,9 +1,9 @@
-# VQM 후속 패치 계획 — 시스템 오버레이 복원력 및 4K 실험
+# VQM v0.23.0 개발 계획 — 시스템 오버레이 복원력, 캡처 입력 및 4K 지원
 
 - 작성: 2026-12-02
 - 기준: 공개 v0.22.0 이후 `main`; 현재 단계는 **조사·계획만**, 구현/빌드/드라이버 설치/릴리스는 미실행
-- 우선순위: **P0 미러링 중단 복구** → **P2 4K 실험**
-- 버전 제안: 복원력 수정은 검증 후 **v0.22.1 핫픽스** 후보; 4K는 별도 실험 후 버전 결정. 사용자의 버전 승인 없이 v0.23 등으로 도약하지 않는다.
+- 우선순위: **P0-A 미러링 중단 복구 → P0-B 캡처 도구 커서/입력 복구 → P2 4K 지원**
+- 버전 확정(사용자 결정): **v0.23.0**부터 개발. P0 두 문제를 각각 해결·검증한 후 4K를 포함하여 출시한다. v0.22.1 별도 릴리스 계획은 폐기한다. 4K 실기기 검증 실패 시 출시 보류 또는 범위 재결정.
 
 ## 1. 현상과 우선 판단
 
@@ -44,7 +44,48 @@ Microsoft 문서에 따르면 `AcquireNextFrame`의 `DXGI_ERROR_ACCESS_LOST`는 
 
 **수락 기준 (P0):** 일반 알림/알람은 가능한 경우 표시 중에도 미러가 계속 갱신되어야 한다. 시스템 보호 데스크톱(UAC·잠금 화면)에서는 캡처 중단이 허용되지만 **종료/해제 후 5초 이내 자동 복구**를 목표로 한다(환경별 측정·예외 기록). VQM 재실행 불필요, 미러 창 유지, 커서/클릭/드래그 정상, 입력 클립 잔류 없음, 백그라운드 대기 CPU·로그 폭주 없음. 각 시나리오 3/3 복귀, 장시간(30분 이상) 반복 안정성 확인. 기존 v0.22.0 롤백 경로 유지.
 
-## 2. 4K(3840×2160) 미러링 타당성 (P2)
+## 1C. P0-B — Windows 화면 캡처 중 미러링 화면의 커서 및 영역 선택 복구
+
+### 증상 및 코드 기반 가설
+
+사용자 관찰: 미러링된 화면 위에서 화면 캡처를 시도하면 커서가 보이지 않아 캡처가 어렵다. 노트북의 물리 화면으로 커서를 옮긴 뒤 미러링 화면에 돌아오면 캡처 가능하다. 일반 화면에서 보이는 커서 문제와 캡처 결과물에 커서를 포함하는 기능은 구분하며, 이번 필수 범위는 **캡처 UI 위에서 커서가 보이고 영역을 정상 선택하는 것**이다. 사용한 정확한 캡처 프로그램은 미확인 상태이므로 우선 Windows 기본 캡처(Win+Shift+S)를 재현 후보로 사용한다.
+
+- `docs/V0211_LOGICAL_CURSOR_TOPOLOGY.md`에 따르면 Portal 활성 상태에서는 실제 OS 커서가 숨겨진 가상 소스에 있고, 물리 대상에는 소프트웨어 커서가 표시된다. Portal clip이 풀릴 경우 소스 clip을 복구하며 비활성 상태의 backing guard는 가상 소스 진입을 물리 대상으로 되돌린다.
+- `docs/V021_CURSOR_PRESENTATION.md` 및 `D3D11MirrorRenderer.cs`: DXGI 포인터 메타데이터와 셰이더 합성으로 물리 대상 커서를 그린다. 캡처 UI가 미러 창 위를 덮으면 VQM의 합성 커서가 가려질 수 있고, 실제 커서는 여전히 가상 소스에 있을 수 있다.
+- `MirrorSessionForm.cs`의 `CursorTimer_Tick`은 Portal.Update, 비활성 backing guard, 외부 드래그 브리지 등을 계속 구동한다. 캡처 UI의 입력 소유권을 양보하는 상태가 있는지 구현 전 추가 확인한다.
+- 위 구조는 사용자의 노트북 화면 왕복 우회법과 일치하는 유력 가설이지만, 실기기에서 캡처 UI·OS 커서 좌표·clip·DXGI visibility를 확인하기 전에는 확정하지 않는다. P0-A와 공통 상태 기계를 활용할 수 있으나 두 증상의 원인/수락 결과는 분리한다.
+
+### 재현과 진단
+
+1. Portal 활성/비활성, 미러 대상/다른 물리 화면에서 각각 Win+Shift+S, Print Screen(설정에 따라), 캡처 도구 직접 실행, 취소(Esc), 영역 확정, 반복 실행을 시험한다. 실제 사용자 도구가 확인되면 동일 매트릭스에 추가한다.
+2. 캡처 UI의 HWND/PID/클래스, 전경 창·가시성·Z-order, 실제 GetCursorPos/GetCursorInfo 좌표와 표시 상태, 논리 대상 좌표, ClipCursor, Portal 상태, DXGI PointerPosition.Visible, 백엔드 및 프레임 갱신을 시작/종료 전후 기록한다. 이미지나 캡처 내용은 기본 로그에 저장하지 않는다.
+3. D3D11 기본과 VQM_RENDER_BACKEND=gdi를 비교하여 입력 소유권 문제와 렌더러 문제를 분리한다. 사용자가 물리 노트북 화면을 왕복하는 경우도 대조군으로 기록한다.
+
+### 해결 우선안: 캡처 UI에 실제 입력 소유권을 일시 양보
+
+- 일반 사용자 데스크톱의 캡처/선택 오버레이 감지 시 Portal을 안전하게 일시 정지하고 VQM 소유 clip을 해제한다. 진입 직전의 가상 소스 위치를 현재 물리 미러 대상의 논리 좌표로 1회 변환해 실제 OS 커서를 이동한다. 연속적인 강제 커서 보정은 하지 않는다.
+- 캡처 도구가 실제 OS 커서와 클릭/드래그를 직접 받도록 한다. 양보 중에는 Portal 재진입, backing guard, clip 복원, 외부 드래그 브리지를 중지한다. VQM의 합성 커서도 중복 표시되지 않도록 하되 원본 프레임에 이미 합쳐진 커서는 별도 판정한다.
+- 미러링 화면의 렌더링은 가능한 한 계속 유지하고 캡처 UI를 topmost 재설정으로 덮지 않는다. 보호 데스크톱은 P0-A의 안전 정지 정책을 적용하며 커서 이동·입력 주입을 시도하지 않는다.
+- 감지 방식 후보: foreground/show/hide WinEvent 이벤트와 제한된 상태 폴링을 조합한다. 실행 파일명 하나나 Win+Shift+S 키 감지에만 의존하지 않는다. 오버레이 종료/취소 시 안정적으로 정상 Portal 상태로 복귀하며, 다른 물리 모니터에서 작업 중이면 자동으로 커서를 빼앗지 않는다.
+- 캡처 도구별 감지가 불안정하면 명시적 수동 Portal 양보 단축키를 보조 옵션으로 검토한다(자동 복구의 대체 수락 기준은 아님). 기존 Ctrl+Alt+F9/F12와 충돌하지 않게 한다.
+- DXGI 포인터 합성 자체가 문제로 확인되면 포인터 메타데이터/좌표·hotspot 처리를 최소 수정한다. Microsoft 문서상 포인터는 프레임에 포함되거나 별도 메타데이터로 제공될 수 있으므로 무조건 GetCursorInfo 기반으로 이중 합성하지 않는다. Windows Graphics Capture의 IsCursorCaptureEnabled는 해당 API를 사용하는 캡처 세션의 옵션이지 외부 캡처 도구를 일괄 제어할 수 있는 설정이 아니다. 백엔드 교체는 우선안 실패 후 검토한다.
+
+### 수락 기준
+
+- 미러 대상에서 바로 캡처 UI 실행 시 실제 커서가 보이고 영역 선택/드래그가 정상. 노트북 화면 왕복 불필요.
+- 캡처 확정 및 Esc 취소 후 각각 Portal 정상 복귀. 반복 10회에서 커서 실종/이중 커서/클립 잔류/좌표 점프 없음.
+- 다른 물리 모니터에서도 캡처 가능. 미러 대상 전체 영역·경계·다른 모니터와 걸친 선택을 확인하며, 외부 도구 자체 제한은 별도 기록.
+- D3D11/GDI 양쪽 및 기존 클릭·휠·드래그·모니터 경계 이동·세션 종료에 회귀 없음. P0-A 알림/잠금 복구를 재검증.
+- 캡처된 이미지에 커서 자체를 삽입하는 기능은 이번 요구사항으로 가정하지 않는다. 별도 필요 시 후속 검토.
+
+### 추가 공식 자료
+
+- Desktop Duplication 포인터 합성: https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api
+- GetCursorPos: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getcursorpos
+- Windows 커서 및 GetCursorInfo: https://learn.microsoft.com/en-us/windows/win32/menurc/about-cursors
+- Windows Graphics Capture IsCursorCaptureEnabled: https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.iscursorcaptureenabled
+
+## 2. P2 — 4K(3840×2160) 미러링 타당성 (P2)
 
 현재 노트북 내장 화면 + 물리 화면 2개 + 가상 QHD 화면 1개의 동시 운용은 사용자가 실기기에서 확인했다. 이것은 **4K 렌더링 성공을 의미하지 않지만**, 다중 디스플레이 토폴로지의 출발점이다. 먼저 **가상 소스 4K → 기존 물리 FHD/QHD 대상으로 다운스케일**하여 테스트한다. 별도 물리 4K 모니터나 케이블 교체를 1차 조건으로 요구하지 않는다.
 
@@ -77,15 +118,18 @@ Microsoft 문서에 따르면 `AcquireNextFrame`의 `DXGI_ERROR_ACCESS_LOST`는 
 |---|---|---|---|
 | A | P0 재현/진단 수집 | 현상 분류·HRESULT 매트릭스 | 원인 구분 완료 |
 | B | P0 캡처/세션 자동 복구 구현 | 오류별 복구 상태 기계·로그·안전한 Portal | 정적 검사 및 Windows 로컬 빌드 |
-| C | P0 실기기 반복 QA | 알림/알람/UAC/잠금/모드 변경 증거 | 테스트 수락 후 v0.22.1 후보 |
+| C | P0 실기기 반복 QA | 알림/알람/UAC/잠금/모드 변경 증거 | P0-A 수락 후 P0-B 진행 |
+| C2 | P0-B 캡처 도구 커서/입력 복구 | 독립 재현·수정·실기기 QA | 두 P0 모두 수락 |
 | D | P2 4K 지원 탐색 | 모드/드라이버/자원 조사표 | 기존 QHD 무회귀 |
-| E | P2 4K 30→60 및 다중 화면 실험 | 프레임/지연/부하·입력 QA | 결과 기반 후속 패치 판단 |
+| E | P2 4K 30→60 및 다중 화면 실험 | 프레임/지연/부하·입력 QA | 4K 수락 후 v0.23.0 출시 준비 |
 
 - 현재 체크포인트는 계획서만 `main`에 기록한다. **소스 수정/빌드/배포/드라이버 설치/릴리스 태그 생성 없음.**
 - 실제 구현 시 첫 단계에서 현재 `main` HEAD와 `docs/REPOSITORY_OPERATION_RULES.md`, `AGENTS.md`를 다시 확인한다. 원격 Actions를 돌리지 않는다. 변경 시 정상적인 단일 체크포인트 푸시 정책과 로컬 QA를 따른다.
 - 로그 및 QA 보고서에는 재현 환경, 백엔드, HRESULT, 회복 시간, 회귀 테스트 결과, 미검증 항목을 구분한다.
 
-## 조사 근거 (2026-12-02 열람)
+## 조사 근거 (2026-12-02)
+
+Microsoft API 문서는 이번 갱신에서 온라인으로 재확인했다. Desktop Duplication 개요: https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api
 
 - Microsoft, Desktop Duplication API: https://learn.microsoft.com/en-us/windows-hardware/drivers/display/desktop-duplication-api
 - Microsoft, `AcquireNextFrame`: https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutputduplication-acquirenextframe
