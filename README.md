@@ -2,116 +2,77 @@
 
 **Languages:** **English** · [한국어](README.ko.md) · [日本語](README.ja.md)
 
-
 VirtualQHDMirror makes a lower-resolution physical Windows display behave like an interactive view of a higher-resolution virtual desktop.
 
-## v0.22 downloads · [Release notes](RELEASE_NOTES_v0.22.md)
+## v0.23.0 · [Release notes](RELEASE_NOTES_v0.23.0.md)
 
-Windows 11 x64; app-only Setup EXE or portable ZIP will be available under [GitHub Releases](https://github.com/Arktis-P/VirtualQHDMirror/releases). The ZIP and Setup are .NET 8 self-contained; no .NET runtime needed on the destination PC. The Setup EXE installs the APP, not a virtual monitor driver. For ZIP, keep all three executable files together. App/installer are not code-signed and Windows may warn about an unverified publisher.
+**Windows 11 x64** — portable ZIP and SHA-256 checksum via [GitHub Releases](https://github.com/Arktis-P/VirtualQHDMirror/releases). Extract the ZIP, keep all three EXEs together, and launch `VirtualQHDMirror.exe`. The package includes the .NET 8 runtime. The unsigned app may trigger a Windows publisher warning.
 
-A separate virtual QHD driver is required. Use **Get driver** to open the third-party [ge9/IddSampleDriver releases](https://github.com/ge9/IddSampleDriver/releases); review the developer's instructions, trust/signing and security considerations. VQM never silently installs drivers, adds certificates, disables Secure Boot or enables test mode. After installing the driver, configure QHD 2560x1440 and click Recheck before starting the mirror.
+The initial v0.23.0 distribution is ZIP-only; the previous [v0.22.0 release](https://github.com/Arktis-P/VirtualQHDMirror/releases/tag/v0.22.0) retains its app-only installer and portable package.
 
-## Current version
+## Quick start
 
-**v0.22** is the current public release candidate (Windows 11 x64). The v0.21.2 mirror engine remains the working baseline.
+1. Launch the app and check **Virtual Display Setup**.
+2. If a virtual QHD display is missing, use **Get driver** to open the third-party [ge9/IddSampleDriver releases](https://github.com/ge9/IddSampleDriver/releases). Review the provider's installation, signing and security instructions.
+3. Configure a compatible virtual display at 2560×1440.
+4. Click **Recheck**, select the virtual source and physical destination, then **Start Mirror**. Stop mirroring before changing driver settings.
 
-Current behavior includes:
+A separate compatible virtual QHD driver is required. VQM does not bundle or silently install drivers, add certificates, disable Secure Boot or enable test signing.
 
-- QueryDisplayConfig-based physical/virtual display discovery
-- D3D11 + Desktop Duplication presentation with destination VSync pacing
-- Portal/native Windows input on the virtual backing display
-- logical cursor topology that hides the backing display during normal pointer traversal
-- active Portal cursor-clip recovery
-- native drag bridging so windows/files dragged from another physical monitor enter the backing display naturally
-- optional **Start with Windows** registration for the current user
-- GDI rendering fallback
-- v0.14.1 legacy fallback retained under `archive/`
+## Features
 
-## Build the Windows executable
+- QueryDisplayConfig-based physical/virtual display discovery, setup guidance and Recheck.
+- D3D11 Desktop Duplication with destination VSync pacing; GDI fallback.
+- Portal/native Windows input, logical cursor topology, cursor-clip recovery and drag bridging.
+- Automatic capture/presentation recovery after temporary errors and Windows desktop transitions.
+- Windows capture-overlay input handoff and automatic Portal restoration.
+- Optional **Start with Windows** registration for the current user.
 
-On Windows with the .NET 8 SDK installed, run:
+| Shortcut | Action |
+| --- | --- |
+| Win+Shift+S | Windows screen capture |
+| Ctrl+Alt+F10 | Toggle manual capture input handoff (toggle back after use) |
+| Ctrl+Alt+F9 | Cycle render mode |
+| Ctrl+Alt+F12 | Stop mirroring |
 
-```text
-build-v022.cmd
+## Build and run from source
+
+Install the .NET 8 SDK on Windows. Run from the repository root:
+
+```powershell
+.\build.cmd
+.\run.cmd
 ```
 
-The build script creates a self-contained win-x64 package under:
+For the self-contained release package:
 
-```text
-artifacts/release/v0.22/win-x64/
+```powershell
+.\build-release.cmd
+.\run.cmd release
 ```
 
-User entry point:
+`build.cmd release` is equivalent to `build-release.cmd`. The v0.23.0 release output is `artifacts/release/v0.23.0/win-x64/`, with a ZIP and SHA-256 checksum beside it. Keep `VirtualQHDMirror.exe`, `VirtualQHDMirror.Session.exe`, and `VirtualQHDMirror.ElevatedHelper.exe` together.
 
-```text
-VirtualQHDMirror.exe
-```
-
-Required sidecars in the same folder:
-
-```text
-VirtualQHDMirror.Session.exe
-VirtualQHDMirror.ElevatedHelper.exe
-```
-
-A ZIP package and SHA-256 checksum are generated beside the output directory.
-
-For v0.22 run `run-v022.cmd`. Install Inno Setup 6 then use `build-v022-installer.cmd` for an optional installer; root `run.cmd` and `build-release.cmd` still target v0.21.2.
-
-Build outputs under `artifacts/` are intentionally not committed to Git.
+`run-legacy.cmd` runs the previous stable package without rebuilding it. If missing, extract the previous release ZIP into `artifacts/release/v0.22/win-x64/`. Close the app and active session before switching versions. Run scripts never build automatically. Version settings are centralized in `scripts/versions.json`; explicitly rebuild when testing updated source. Build outputs in `artifacts/` are intentionally excluded from Git.
 
 ## Repository layout
 
 ```text
-VirtualQHDMirror/
-├─ archive/
-│  ├─ launchers/
-│  │  ├─ v0.20/
-│  │  ├─ v0.21.0/
-│  │  ├─ v0.21.1/
-│  │  └─ v0.21.2/
-│  ├─ v0.12/
-│  ├─ v0.13.1/
-│  └─ v0.14.1/
-├─ docs/
-├─ driver/
-├─ scripts/
-│  └─ build-release.ps1
-├─ src/
-│  ├─ VirtualQHDMirror.App/
-│  ├─ VirtualQHDMirror.Core/
-│  ├─ VirtualQHDMirror.DriverManager/
-│  ├─ VirtualQHDMirror.ElevatedHelper/
-│  └─ VirtualQHDMirror.Session/
-├─ AGENTS.md
-├─ build-release.cmd
-├─ Directory.Build.props
-├─ README.md
-├─ THIRD_PARTY_NOTICES.md
-├─ VirtualQHDMirror.sln
-└─ run.cmd
+archive/           Frozen prototypes and historical launchers
+docs/              Development, QA and driver documentation
+driver/            Experimental driver source (not bundled)
+scripts/           Shared build/run scripts and versions.json
+src/               App, Core, DriverManager, ElevatedHelper, Session
+build.cmd          Explicit QA or release build
+build-release.cmd  Release build alias
+run.cmd            Run an existing QA or release build
+run-legacy.cmd     Run the previous stable package
 ```
 
-## Development history
+## Limitations and documentation
 
-The old root development launchers `run-v020.*` through `run-v0212.*` were moved to `archive/launchers/` during the v0.21.2 repository cleanup.
+QHD (2560×1440) remains the supported virtual source; one virtual source and one physical destination per session. 4K support is deferred. Some display topology changes or third-party capture overlays may require manual recovery. The VQM-owned IDD is unsigned research source, not a bundled driver. No hosted CI is used without explicit approval.
 
-The frozen PowerShell implementations remain under their original version folders for regression comparison.
+[Driver strategy](docs/DRIVER_RELEASE_STRATEGY.md) · [Previous release notes](RELEASE_NOTES_v0.22.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-## Virtual display driver
-
-The recommended external driver is [ge9/IddSampleDriver](https://github.com/ge9/IddSampleDriver/releases), installed separately by the user. VirtualQHDMirror offers a Get driver link and Recheck. The unsigned VQM-owned IDD is retained for research only.
-
-See:
-
-- `docs/DRIVER_RELEASE_STRATEGY.md`
-- `docs/PUBLIC_DRIVER_INSTALL_CONTRACT.md`
-- `docs/PUBLIC_RELEASE_PLAN.md`
-
-## Validation policy
-
-Normal development validation is local-first. GitHub Actions or other hosted CI are not used unless the repository owner explicitly requests a specific remote run.
-
-## Documentation languages
-
-[English release notes](RELEASE_NOTES_v0.22.md) · [한국어 README](README.ko.md) · [한국어 출시노트](RELEASE_NOTES_v0.22.ko.md) · [日本語 README](README.ja.md) · [日本語リリースノート](RELEASE_NOTES_v0.22.ja.md)
+[English release notes](RELEASE_NOTES_v0.23.0.md) · [한국어 출시노트](RELEASE_NOTES_v0.23.0.ko.md) · [日本語リリースノート](RELEASE_NOTES_v0.23.0.ja.md)

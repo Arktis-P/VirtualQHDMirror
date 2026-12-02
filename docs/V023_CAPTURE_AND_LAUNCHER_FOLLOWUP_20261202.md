@@ -31,3 +31,10 @@ After explicitly choosing to build once, run build.cmd then run.cmd. From mirror
 - Release build initially blocked by PowerShell parser error in build-release.ps1: the version regex anchor was corrupted and the remaining publish script duplicated. Restored the original single publish body and version-config validation; added parse-only guard before explicit release build. No change to accepted C# code.
 - Status: V023_AB_OWNER_QA_PASS / RELEASE_BUILD_RETRY_PENDING. C (4K) deferred to a later checkpoint per owner decision; not part of this initial v0.23.0 closeout. No 4K support claim. Keep gpt/workspace until local release build succeeds; no tag, release publish or main merge yet.
 - Source verification: one Publish-VqmExecutable function, one Compress-Archive command, original release body identical after newline normalization, complete version regex. PowerShell AST execution and build not run remotely (no PowerShell/Windows toolchain). User can rerun build-release.cmd after pulling.
+
+## Release handoff (2026-12-02)
+- Owner reports successful local release build after the parser fix and authorizes main integration and initial v0.23.0 release.
+- A/B accepted; 4K deferred. Distribution is portable ZIP plus checksum only; no v0.23.0 installer was built. v0.22.0 remains the previous stable fallback.
+- Status: **V023_OWNER_QA_AND_BUILD_REPORTED_PASS / READY_FOR_LOCAL_RELEASE_UPLOAD**. Local release assets are not accessible to the remote agent; independent artifact validation and release publication are pending.
+- Docs-only changes after the accepted build: release notes and README in English, Korean and Japanese. No rebuild needed for these source documentation edits.
+- After main integration, upload the existing local ZIP and SHA-256 using GitHub Releases or gh CLI. Verify the checksum and target the merged main commit. Do not force-add artifacts or publish an empty release.
