@@ -260,6 +260,17 @@ public sealed class PortalInputController : IDisposable
         return PortalUpdateState.Active;
     }
 
+    // Desktop switches must not inject input or warp the pointer on a protected desktop.
+    // The caller releases a still-owned clip only after its desktop is active again.
+    public bool SuspendWithoutWarp()
+    {
+        EnsureNotDisposed();
+        if (!IsActive) return false;
+        ResetState();
+        Trace("suspended for desktop switch without pointer warp");
+        return true;
+    }
+
     public void EndToDestination()
     {
         EnsureNotDisposed();

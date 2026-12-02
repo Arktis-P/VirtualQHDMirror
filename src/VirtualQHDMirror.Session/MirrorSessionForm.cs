@@ -41,7 +41,7 @@ internal sealed class MirrorSessionForm : Form
     private readonly PixelRect _sourceRect;
     private readonly PixelRect _destinationRect;
     private readonly IReadOnlyList<PixelRect> _logicalMonitorRects;
-    private readonly GdiMirrorRenderer _gdiRenderer;
+    private GdiMirrorRenderer _gdiRenderer;
     private D3D11PresentationLoop? _d3dLoop;
     private readonly WindowsPointerInjector _pointer;
     private readonly PortalInputController _portal;
@@ -58,6 +58,11 @@ internal sealed class MirrorSessionForm : Form
     private bool _cursorUpdateDisabled;
     private bool _usingD3D11;
     private int _consecutiveRenderFailures;
+    private long _nextGdiRetry;
+    private bool _desktopSuspended;
+    private bool _releaseClipOnReturn;
+    private long _nextDesktopProbe;
+    private bool _desktopProbeLogged;
     private DateTimeOffset _lastD3DStats =
         DateTimeOffset.UtcNow;
 
@@ -245,6 +250,8 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseMove(
         MouseEventArgs e)
     {
+        if (!CheckInputDesktop()) return;
+
         MarkInput();
 
         var local =
@@ -280,6 +287,8 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseDown(
         MouseEventArgs e)
     {
+        if (!CheckInputDesktop()) return;
+
         MarkInput();
 
         var local =
@@ -323,6 +332,8 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseWheel(
         MouseEventArgs e)
     {
+        if (!CheckInputDesktop()) return;
+
         MarkInput();
 
         var local =
@@ -546,6 +557,7 @@ internal sealed class MirrorSessionForm : Form
         object? sender,
         EventArgs e)
     {
+        if (!CheckInputDesktop()) return;
         AdjustInterval();
 
         if (_usingD3D11)
@@ -579,6 +591,8 @@ internal sealed class MirrorSessionForm : Form
             _cursorTimer.Stop();
             return;
         }
+
+        if (!CheckInputDesktop()) return;
 
         TracePointerState(
             "cursor-poll");
@@ -679,7 +693,8 @@ internal sealed class MirrorSessionForm : Form
     {
         if (_cleanupStarted ||
             ClientSize.Width <= 0 ||
-            ClientSize.Height <= 0)
+            ClientSize.Height <= 0 ||
+            !CheckInputDesktop())
         {
             return;
         }
@@ -695,43 +710,128 @@ internal sealed class MirrorSessionForm : Form
             }
         }
 
+        if (Environment.TickCount64 < _nextGdiRetry) return;
+
         GdiRenderFrameResult result;
 
         try
         {
+            if (_consecutiveRenderFailures > 0)
+            {
+                RecreateGdiRenderer();
+            }
+
             result =
                 _gdiRenderer.RenderFrame(
                     ClientSize.Width,
                     ClientSize.Height);
         }
-        catch
+        catch (Exception exception)
         {
-            RegisterRenderFailure();
+            RegisterRenderFailure($"hr=0x{exception.HResult:X8}; {exception.Message}");
             return;
         }
 
         if (!result.Success)
         {
-            RegisterRenderFailure();
+            RegisterRenderFailure($"nativeError={result.NativeError}");
             return;
         }
 
+        if (_consecutiveRenderFailures > 0)
+            SessionDiagnostics.Write("CaptureRecovery GDI restored.");
         _consecutiveRenderFailures = 0;
+        _nextGdiRetry = 0;
     }
 
-    private void RegisterRenderFailure()
+    private void RecreateGdiRenderer()
     {
-        _consecutiveRenderFailures++;
-
-        if (_consecutiveRenderFailures < 5)
+        var replacement = new GdiMirrorRenderer(
+            _source.SourceName, _source.X, _source.Y, _source.Width, _source.Height);
+        try
         {
-            return;
+            replacement.AttachDestination(Handle);
         }
+        catch
+        {
+            replacement.Dispose();
+            throw;
+        }
+        var old = _gdiRenderer;
+        _gdiRenderer = replacement;
+        old.Dispose();
+        _cursorUpdateDisabled = false;
+    }
+
+    private void RegisterRenderFailure(string reason = "fallback activation failed")
+    {
+        if (!CheckInputDesktop()) return;
+        _consecutiveRenderFailures++;
+        var delay = Math.Min(5000, 250 << Math.Min(_consecutiveRenderFailures - 1, 5));
+        _nextGdiRetry = Environment.TickCount64 + delay;
+        SessionDiagnostics.Write(
+            $"CaptureRecovery GDI failure={_consecutiveRenderFailures}; delayMs={delay}; {reason}");
+
+        // Preserve the existing permanent-failure guard, but no longer count
+        // five adjacent timer ticks as five independent attempts.
+        if (_consecutiveRenderFailures < 6) return;
 
         RenderFailureOccurred = true;
-        SessionDiagnostics.Write(
-            "Five consecutive GDI fallback render failures detected; closing session.");
+        SessionDiagnostics.Write("Repeated GDI recovery failures on active desktop; closing session.");
         Close();
+    }
+
+    private bool CheckInputDesktop(bool force = false)
+    {
+        var now = Environment.TickCount64;
+        if (!force && now < _nextDesktopProbe) return !_desktopSuspended;
+        _nextDesktopProbe = now + 100;
+
+        var desktop = NativeMethods.GetThreadDesktop(NativeMethods.GetCurrentThreadId());
+        if (desktop == IntPtr.Zero ||
+            !NativeMethods.GetUserObjectInformationW(desktop, 6 /* UOI_IO */,
+                out var receivesInput, sizeof(int), out _))
+        {
+            if (!_desktopProbeLogged)
+            {
+                _desktopProbeLogged = true;
+                SessionDiagnostics.Write($"CaptureRecovery desktop probe unavailable: {Marshal.GetLastWin32Error()}");
+            }
+            // Do not infer a switch from a failed probe.
+            return !_desktopSuspended;
+        }
+
+        if (receivesInput == 0)
+        {
+            if (!_desktopSuspended)
+            {
+                _desktopSuspended = true;
+                _releaseClipOnReturn = _portal.SuspendWithoutWarp();
+                _d3dLoop?.SetContinuous(false);
+                _d3dLoop?.SetSuspended(true);
+                SessionDiagnostics.Write("CaptureRecovery input desktop suspended.");
+            }
+            return false;
+        }
+
+        if (_desktopSuspended)
+        {
+            _desktopSuspended = false;
+            if (_releaseClipOnReturn &&
+                _pointer.TryGetClipRect(out var clip) && clip == _sourceRect)
+            {
+                _pointer.ReleaseClip();
+            }
+            _releaseClipOnReturn = false;
+            _consecutiveRenderFailures = 0;
+            _nextGdiRetry = 0;
+            _lastInactivePointerValid = false;
+            _d3dLoop?.SetSuspended(false);
+            _d3dLoop?.RequestFrame();
+            SessionDiagnostics.Write("CaptureRecovery input desktop resumed.");
+        }
+
+        return true;
     }
 
     private void AdjustInterval()
@@ -1106,7 +1206,7 @@ internal sealed class MirrorSessionForm : Form
                 0);
 
         SessionDiagnostics.Write(
-            $"D3D11 stats: presents={stats.PresentedFrames}; desktopFrames={stats.DesktopFrames}; acquireTimeouts={stats.AcquireTimeouts}; pointerShapes={stats.PointerShapeUpdates}; pointerVisible={stats.PointerVisible}; frameUpdated={stats.LastDesktopFrameUpdated}; frameMs={stats.FrameCostMilliseconds:F2}; smoothMs={stats.SmoothedFrameCostMilliseconds:F2}; privateMB={process.PrivateMemorySize64 / 1048576.0:F1}; workingMB={process.WorkingSet64 / 1048576.0:F1}; handles={process.HandleCount}; gdiObjects={gdiObjects}.");
+            $"D3D11 stats: recovering={loop.IsRecovering}; presents={stats.PresentedFrames}; desktopFrames={stats.DesktopFrames}; acquireTimeouts={stats.AcquireTimeouts}; pointerShapes={stats.PointerShapeUpdates}; pointerVisible={stats.PointerVisible}; frameUpdated={stats.LastDesktopFrameUpdated}; frameMs={stats.FrameCostMilliseconds:F2}; smoothMs={stats.SmoothedFrameCostMilliseconds:F2}; privateMB={process.PrivateMemorySize64 / 1048576.0:F1}; workingMB={process.WorkingSet64 / 1048576.0:F1}; handles={process.HandleCount}; gdiObjects={gdiObjects}.");
     }
 
     private void ApplyDwmIsolation()
@@ -1156,6 +1256,8 @@ internal sealed class MirrorSessionForm : Form
         _portal.Activity -=
             Portal_Activity;
 
+        CheckInputDesktop(force: true);
+        if (_desktopSuspended) _portal.SuspendWithoutWarp();
         _portal.Dispose();
 
         try
@@ -1217,6 +1319,17 @@ internal sealed class MirrorSessionForm : Form
 
     private static class NativeMethods
     {
+        [DllImport("kernel32.dll")]
+        internal static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern IntPtr GetThreadDesktop(uint threadId);
+
+        [DllImport("user32.dll", SetLastError = true, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool GetUserObjectInformationW(
+            IntPtr handle, int index, out int information, int length, out uint needed);
+
         [DllImport(
             "user32.dll",
             SetLastError = true)]
