@@ -1,18 +1,10 @@
 @echo off
 setlocal
-set "APP=%~dp0artifacts\release\v0.21.2\win-x64\VirtualQHDMirror.exe"
-
-if exist "%APP%" (
-    start "" "%APP%"
-    exit /b 0
-)
-
-echo VirtualQHDMirror v0.21.2 release executable was not found.
-echo.
-echo Build it first by running:
-echo   build-release.cmd
-echo.
-echo Expected path:
-echo   %APP%
-pause
-exit /b 1
+cd /d "%~dp0"
+set "MODE=%~1"
+if not defined MODE set "MODE=qa"
+if /i not "%MODE%"=="qa" if /i not "%MODE%"=="release" (echo Usage: run.cmd [qa^|release]& exit /b 2)
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\vqm-launch.ps1" -Action run -Mode "%MODE%"
+set "RESULT=%ERRORLEVEL%"
+if not "%RESULT%"=="0" pause
+exit /b %RESULT%

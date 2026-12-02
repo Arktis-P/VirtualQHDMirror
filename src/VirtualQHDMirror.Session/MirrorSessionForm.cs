@@ -16,6 +16,7 @@ internal sealed class MirrorSessionForm : Form
         "VirtualQHDMirror .NET Session";
 
     private const uint WmHotKey = 0x0312;
+    internal const int WmCaptureShortcut = 0x8000 + 0x56;
 
     private const int HotKeyExit = 1;
     private const int HotKeyMode = 4;
@@ -66,6 +67,8 @@ internal sealed class MirrorSessionForm : Form
     private long _nextDesktopProbe;
     private bool _desktopProbeLogged;
     private readonly CaptureOverlayProbe _captureProbe = new();
+    private CaptureShortcutObserver? _captureShortcutObserver;
+    private long _captureShortcutUntil;
     private bool _captureYielded;
     private bool _manualCaptureYield;
     private long _captureHoldUntil;
@@ -205,6 +208,17 @@ internal sealed class MirrorSessionForm : Form
     protected override void WndProc(
         ref Message message)
     {
+        if (message.Msg == WmCaptureShortcut)
+        {
+            if (!_cleanupStarted && CheckInputDesktop(force: true))
+            {
+                _captureShortcutUntil = Environment.TickCount64 + 3000;
+                SessionDiagnostics.Write("CaptureInput Windows capture shortcut observed; pre-yielding.");
+                RefreshCaptureInput(force: true);
+            }
+            return;
+        }
+
         if (message.Msg == WmHotKey)
         {
             var id =
@@ -554,6 +568,8 @@ internal sealed class MirrorSessionForm : Form
             SessionDiagnostics.Write("CaptureInput manual Ctrl+Alt+F10 registration failed.");
         }
 
+        _captureShortcutObserver = new CaptureShortcutObserver(Handle);
+
         ApplyInterval(
             MinimumFullFrameIntervalMilliseconds);
 
@@ -832,6 +848,8 @@ internal sealed class MirrorSessionForm : Form
             if (!_desktopSuspended)
             {
                 _desktopSuspended = true;
+                _captureShortcutUntil = 0;
+                _captureHoldUntil = 0;
                 _releaseClipOnReturn = _portal.SuspendWithoutWarp();
                 _d3dLoop?.SetContinuous(false);
                 _d3dLoop?.SetSuspended(true);
@@ -874,21 +892,24 @@ internal sealed class MirrorSessionForm : Form
         if (force || now >= _nextCaptureProbe)
         {
             _nextCaptureProbe = now + 50;
-            if (_captureProbe.TryFindOverlay(now, out var reason))
+            if (_captureProbe.TryFindOverlay(now, now < _captureShortcutUntil, out var reason))
             {
-                _captureHoldUntil = now + 350;
-                if (!_captureYielded)
+                if (_captureHoldUntil <= now)
                     SessionDiagnostics.Write($"CaptureInput overlay detected: {reason}");
+                _captureHoldUntil = now + 500;
+                // After a verified overlay appears, use its lifetime rather
+                // than the initial shortcut grace period.
+                _captureShortcutUntil = 0;
             }
         }
 
-        var requested = _manualCaptureYield || now < _captureHoldUntil;
+        var requested = _manualCaptureYield ||
+            now < _captureHoldUntil || now < _captureShortcutUntil;
         if (!requested && _captureYielded &&
-            (_pointer.IsAnyButtonDown() || _portal.IsActive))
+            _pointer.IsAnyButtonDown())
         {
             // Never reacquire input in the middle of the capture selection drag.
-            // If releasing the owned clip failed, retry before restoring Portal.
-            requested = true;
+             requested = true;
         }
 
         if (requested && !_captureYielded)
@@ -901,10 +922,14 @@ internal sealed class MirrorSessionForm : Form
             MarkInput();
         }
 
-        if (_captureYielded && _portal.IsActive && now >= _nextCaptureClipRetry)
+        if (requested && _captureYielded && now >= _nextCaptureClipRetry)
         {
             _nextCaptureClipRetry = now + 250;
-            _portal.YieldToDesktop();
+            if (_portal.IsActive)
+                _portal.YieldToDesktop();
+            else if (_pointer.TryGetCursorPosition(out var position) &&
+                     _sourceRect.Contains(position))
+                _portal.RedirectBackingSourceIfInactive();
         }
 
         if (!requested && _captureYielded)
@@ -912,6 +937,8 @@ internal sealed class MirrorSessionForm : Form
             _captureYielded = false;
             _lastInactivePointerValid = false;
             _d3dLoop?.SetCursorSuppressed(false);
+            if (_portal.IsActive)
+                BeginPortalCursorPolling();
             SessionDiagnostics.Write("CaptureInput resumed; normal Portal entry enabled.");
             MarkInput();
         }
@@ -1337,6 +1364,8 @@ internal sealed class MirrorSessionForm : Form
             HotKeyMode);
 
         NativeMethods.UnregisterHotKey(Handle, HotKeyCaptureYield);
+        _captureShortcutObserver?.Dispose();
+        _captureShortcutObserver = null;
 
         _portal.Activity -=
             Portal_Activity;

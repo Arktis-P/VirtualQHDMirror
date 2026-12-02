@@ -278,30 +278,36 @@ public sealed class PortalInputController : IDisposable
         if (!IsActive) return true;
 
         // Do not replace a clip that another application has already acquired.
-        if ((!_pointer.TryGetClipRect(out var clip) || clip == _geometry.Source) &&
-            !_pointer.ReleaseClip())
+        if (!_pointer.TryGetClipRect(out var clip) ||
+            (clip == _geometry.Source && !_pointer.ReleaseClip()))
         {
-            Trace("capture yield: owned clip release failed");
+            Trace("capture yield: owned clip query/release failed");
             return false;
         }
 
-        var shouldMove = _pointer.TryGetCursorPosition(out var current) &&
-            _geometry.IsSourcePoint(current);
-        ResetState();
+        if (!_pointer.TryGetCursorPosition(out var current))
+        {
+            Trace("capture yield: pointer position unavailable");
+            return false;
+        }
 
         // Only move a pointer actually on the backing source, never one
         // already on another physical monitor. No synthetic button events.
-        if (shouldMove)
+        if (_geometry.IsSourcePoint(current))
         {
             var target = _geometry.MapSourceToDestination(current);
             var moved = _pointer.SetPosition(target);
-            Trace($"capture yield: source={FormatPoint(current)} target={FormatPoint(target)} moved={moved}");
+            var verified = _pointer.TryGetCursorPosition(out var after) &&
+                _geometry.Destination.Contains(after);
+            Trace($"capture yield: source={FormatPoint(current)} target={FormatPoint(target)} moved={moved}; verified={verified}");
+            if (!moved || !verified) return false;
         }
         else
         {
             Trace("capture yield: physical pointer already outside source");
         }
 
+        ResetState();
         RaiseActivity();
         return true;
     }
