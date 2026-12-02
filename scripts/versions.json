@@ -1,6 +1,6 @@
 {
-  "developmentVersion": "0.23.0",
-  "legacyVersion": "0.22",
-  "legacyReleaseTag": "v0.22.0",
+  "developmentVersion": "0.23.1",
+  "legacyVersion": "0.23.0",
+  "legacyReleaseTag": "v0.23.0",
   "runtime": "win-x64"
 }

@@ -34,7 +34,7 @@ public partial class MainWindow : Window
                     "v0.14.1 legacy fallback"),
                 new MirrorEngineChoice(
                     MirrorEngineKind.NativeDotNetPreview,
-                    "v0.23.0 D3D11 + Portal")
+                    "v0.23.1 D3D11 + Portal")
             };
 
         MirrorEngineComboBox.SelectedIndex = 1;
@@ -694,7 +694,7 @@ public partial class MainWindow : Window
         if (bothEnginesRunning)
         {
             MirrorStateText.Text =
-                "Both the legacy v0.14.1 fallback and the v0.23.0 engine are running. Stop one with Ctrl+Alt+F12 before continuing.";
+                "Both the legacy v0.14.1 fallback and the v0.23.1 engine are running. Stop one with Ctrl+Alt+F12 before continuing.";
             return;
         }
 
@@ -708,7 +708,7 @@ public partial class MainWindow : Window
             MirrorStateText.Text =
                 _nativeMirrorController.AttachedFromDiscovery
                     ? $"Attached to an existing .NET GDI + Portal preview session ({processText}). Closing the setup window will leave the mirror running; reopening VQM can attach again."
-                    : $"v0.23.0 D3D11 + Portal is running ({processText}). Closing the setup window will leave the mirror running.";
+                    : $"v0.23.1 D3D11 + Portal is running ({processText}). Closing the setup window will leave the mirror running.";
 
             return;
         }
@@ -744,7 +744,7 @@ public partial class MainWindow : Window
             MirrorStateText.Text =
                 selectedEngine ==
                 MirrorEngineKind.NativeDotNetPreview
-                    ? "Ready. Start Mirror will launch the v0.23.0 D3D11 + Portal engine. Ctrl+Alt+F12 exits; Ctrl+Alt+F9 cycles render mode."
+                    ? "Ready. Start Mirror will launch the v0.23.1 D3D11 + Portal engine. Ctrl+Alt+F12 exits; Ctrl+Alt+F9 cycles render mode."
                     : "Ready. Start Mirror will launch the legacy v0.14.1 fallback.";
 
             return;
@@ -818,7 +818,7 @@ public partial class MainWindow : Window
         engine switch
         {
             MirrorEngineKind.NativeDotNetPreview =>
-                "v0.23.0 D3D11 + Portal",
+                "v0.23.1 D3D11 + Portal",
 
             _ =>
                 "legacy v0.14.1 fallback"

@@ -52,14 +52,14 @@ Exceptions require an explicit user request or an urgent recovery/hotfix where d
 ## Repository baseline
 
 - Stable runnable fallback: `archive/v0.14.1/`
-- Latest published version: v0.23.0 (A/B closed). Current `scripts/versions.json` remains at 0.23.0; previous fallback package v0.22 / tag v0.22.0. At v0.23.1 kickoff, switch legacy target to 0.23.0.
+- Latest published version: v0.23.0 (A/B closed). Development version: v0.23.1. `scripts/versions.json` now targets v0.23.0 as the previous stable package.
 - Generic build: `build.cmd` (QA), `build.cmd release` (package); `build-release.cmd` is a compatibility alias.
 - Generic runtime: `run.cmd` (QA), `run.cmd release` (package), `run-legacy.cmd` (previous published package only).
 - Historical development launchers: `archive/launchers/`
 - Public-release v0.20 baseline: `main` / `gpt/public-release-v0.20` (closed)
 - Stable v0.21.0 checkpoint: `release/v0.21.0`
 - v0.21.1 logical-cursor checkpoint branch: `gpt/public-release-v0.21.1`
-- Development branch: `gpt/workspace` (v0.23.0 closed). v0.23.1 / C (4K) awaits owner kickoff; fast-forward workspace from main before starting.
+- Development branch: `gpt/workspace` (v0.23.1 / C — 4K). P0 kickoff/source audit: `docs/V0231_4K_DEVELOPMENT_PLAN_20261202_KO.md`. Implementation pending. No intermediate builds.
 - v0.21 cursor-presentation handoff: `docs/V021_HANDOFF.md`
 - v0.21.1 logical cursor topology: `docs/V0211_LOGICAL_CURSOR_TOPOLOGY.md`
 - v0.21.2 native drag bridge: `docs/V0212_NATIVE_DRAG_BRIDGE.md`
