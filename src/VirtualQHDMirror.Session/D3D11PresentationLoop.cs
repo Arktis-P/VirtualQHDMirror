@@ -35,6 +35,7 @@ internal sealed class D3D11PresentationLoop : IDisposable
     private int _faulted;
     private int _recovering;
     private int _suspended;
+    private int _suppressCursor;
     private bool _disposed;
 
     public D3D11PresentationLoop(
@@ -66,6 +67,12 @@ internal sealed class D3D11PresentationLoop : IDisposable
     {
         Interlocked.Exchange(ref _suspended, suspended ? 1 : 0);
         if (!_disposed && !IsFaulted) _wake.Set();
+    }
+
+    public void SetCursorSuppressed(bool suppressed)
+    {
+        Interlocked.Exchange(ref _suppressCursor, suppressed ? 1 : 0);
+        RequestFrame();
     }
 
     public Exception? LastError
@@ -215,7 +222,8 @@ internal sealed class D3D11PresentationLoop : IDisposable
                         firstFrame = true;
                     }
 
-                    var result = renderer.RenderFrame(_destinationWidth, _destinationHeight);
+                    var result = renderer.RenderFrame(_destinationWidth, _destinationHeight,
+                        Volatile.Read(ref _suppressCursor) != 0);
                     if (!result.Success)
                     {
                         // A new duplication may time out before its first image.

@@ -40,7 +40,7 @@ The repository-wide resource rules in `docs/REPOSITORY_OPERATION_RULES.md` are m
 In particular:
 
 - Do not use GitHub Actions or hosted CI for validation unless the repository owner explicitly requests a specific remote run.
-- Prefer local build, test, static validation, and reusable local scripts.
+- Prefer source/static checks at intermediate checkpoints. The owner requires explicit authorization for compilation, builds, packaging and release; never auto-build on launch. Follow the updated repository operation rules.
 - If local validation is unavailable, report that limitation and wait for the repository owner's local result; do not substitute remote CI.
 - Normal checkpoints may create as many focused local commits as needed.
 - A major checkpoint permits at most **one remote push/ref update**. Accumulate commits locally, validate them, then push once.

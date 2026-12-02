@@ -174,7 +174,8 @@ public sealed class GdiMirrorRenderer : IDisposable
 
     public GdiRenderFrameResult RenderFrame(
         int destinationWidth,
-        int destinationHeight)
+        int destinationHeight,
+        bool suppressCursor = false)
     {
         ValidateDestination(
             destinationWidth,
@@ -205,7 +206,7 @@ public sealed class GdiMirrorRenderer : IDisposable
         var cursorComposited =
             false;
 
-        if (success &&
+        if (success && !suppressCursor &&
             _cursorCompositor.TryGetPlacement(
                 _sourceLeft,
                 _sourceTop,

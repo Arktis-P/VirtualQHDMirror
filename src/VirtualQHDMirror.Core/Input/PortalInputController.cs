@@ -271,6 +271,41 @@ public sealed class PortalInputController : IDisposable
         return true;
     }
 
+    /// <summary>Release VQM input ownership for a normal-desktop capture overlay.</summary>
+    public bool YieldToDesktop()
+    {
+        EnsureNotDisposed();
+        if (!IsActive) return true;
+
+        // Do not replace a clip that another application has already acquired.
+        if ((!_pointer.TryGetClipRect(out var clip) || clip == _geometry.Source) &&
+            !_pointer.ReleaseClip())
+        {
+            Trace("capture yield: owned clip release failed");
+            return false;
+        }
+
+        var shouldMove = _pointer.TryGetCursorPosition(out var current) &&
+            _geometry.IsSourcePoint(current);
+        ResetState();
+
+        // Only move a pointer actually on the backing source, never one
+        // already on another physical monitor. No synthetic button events.
+        if (shouldMove)
+        {
+            var target = _geometry.MapSourceToDestination(current);
+            var moved = _pointer.SetPosition(target);
+            Trace($"capture yield: source={FormatPoint(current)} target={FormatPoint(target)} moved={moved}");
+        }
+        else
+        {
+            Trace("capture yield: physical pointer already outside source");
+        }
+
+        RaiseActivity();
+        return true;
+    }
+
     public void EndToDestination()
     {
         EnsureNotDisposed();

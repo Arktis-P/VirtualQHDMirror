@@ -331,7 +331,8 @@ internal sealed class D3D11MirrorRenderer : IDisposable
 
     public D3D11RenderFrameResult RenderFrame(
         int destinationWidth,
-        int destinationHeight)
+        int destinationHeight,
+        bool suppressCursor = false)
     {
         EnsureReady();
 
@@ -360,9 +361,8 @@ internal sealed class D3D11MirrorRenderer : IDisposable
         }
 
         UpdateCursorConstants(
-            BuildCursorConstants(
-                destinationWidth,
-                destinationHeight));
+            suppressCursor ? CursorConstants.Hidden :
+                BuildCursorConstants(destinationWidth, destinationHeight));
 
         var context =
             _context!;

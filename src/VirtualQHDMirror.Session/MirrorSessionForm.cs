@@ -19,11 +19,13 @@ internal sealed class MirrorSessionForm : Form
 
     private const int HotKeyExit = 1;
     private const int HotKeyMode = 4;
+    private const int HotKeyCaptureYield = 5;
 
     private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
 
     private const uint VkF9 = 0x78;
+    private const uint VkF10 = 0x79;
     private const uint VkF12 = 0x7B;
 
     private const int WsExNoActivate = 0x08000000;
@@ -63,6 +65,12 @@ internal sealed class MirrorSessionForm : Form
     private bool _releaseClipOnReturn;
     private long _nextDesktopProbe;
     private bool _desktopProbeLogged;
+    private readonly CaptureOverlayProbe _captureProbe = new();
+    private bool _captureYielded;
+    private bool _manualCaptureYield;
+    private long _captureHoldUntil;
+    private long _nextCaptureProbe;
+    private long _nextCaptureClipRetry;
     private DateTimeOffset _lastD3DStats =
         DateTimeOffset.UtcNow;
 
@@ -208,6 +216,17 @@ internal sealed class MirrorSessionForm : Form
                 return;
             }
 
+            if (id == HotKeyCaptureYield)
+            {
+                if (CheckInputDesktop(force: true))
+                {
+                    _manualCaptureYield = !_manualCaptureYield;
+                    SessionDiagnostics.Write($"CaptureInput manual={_manualCaptureYield}");
+                    RefreshCaptureInput(force: true);
+                }
+                return;
+            }
+
             if (id == HotKeyMode)
             {
                 _renderMode =
@@ -250,7 +269,7 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseMove(
         MouseEventArgs e)
     {
-        if (!CheckInputDesktop()) return;
+        if (!CanUsePortalInput()) return;
 
         MarkInput();
 
@@ -287,7 +306,7 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseDown(
         MouseEventArgs e)
     {
-        if (!CheckInputDesktop()) return;
+        if (!CanUsePortalInput()) return;
 
         MarkInput();
 
@@ -332,7 +351,7 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseWheel(
         MouseEventArgs e)
     {
-        if (!CheckInputDesktop()) return;
+        if (!CanUsePortalInput()) return;
 
         MarkInput();
 
@@ -529,6 +548,12 @@ internal sealed class MirrorSessionForm : Form
             ModControl | ModAlt,
             VkF9);
 
+        if (!NativeMethods.RegisterHotKey(
+            Handle, HotKeyCaptureYield, ModControl | ModAlt | 0x4000u /* MOD_NOREPEAT */, VkF10))
+        {
+            SessionDiagnostics.Write("CaptureInput manual Ctrl+Alt+F10 registration failed.");
+        }
+
         ApplyInterval(
             MinimumFullFrameIntervalMilliseconds);
 
@@ -592,7 +617,7 @@ internal sealed class MirrorSessionForm : Form
             return;
         }
 
-        if (!CheckInputDesktop()) return;
+        if (!CanUsePortalInput()) return;
 
         TracePointerState(
             "cursor-poll");
@@ -724,7 +749,8 @@ internal sealed class MirrorSessionForm : Form
             result =
                 _gdiRenderer.RenderFrame(
                     ClientSize.Width,
-                    ClientSize.Height);
+                    ClientSize.Height,
+                    suppressCursor: _captureYielded);
         }
         catch (Exception exception)
         {
@@ -827,11 +853,68 @@ internal sealed class MirrorSessionForm : Form
             _nextGdiRetry = 0;
             _lastInactivePointerValid = false;
             _d3dLoop?.SetSuspended(false);
+            _nextCaptureProbe = 0;
             _d3dLoop?.RequestFrame();
             SessionDiagnostics.Write("CaptureRecovery input desktop resumed.");
         }
 
         return true;
+    }
+
+    private bool CanUsePortalInput()
+    {
+        if (_cleanupStarted || !CheckInputDesktop()) return false;
+        RefreshCaptureInput();
+        return !_captureYielded;
+    }
+
+    private void RefreshCaptureInput(bool force = false)
+    {
+        var now = Environment.TickCount64;
+        if (force || now >= _nextCaptureProbe)
+        {
+            _nextCaptureProbe = now + 50;
+            if (_captureProbe.TryFindOverlay(now, out var reason))
+            {
+                _captureHoldUntil = now + 350;
+                if (!_captureYielded)
+                    SessionDiagnostics.Write($"CaptureInput overlay detected: {reason}");
+            }
+        }
+
+        var requested = _manualCaptureYield || now < _captureHoldUntil;
+        if (!requested && _captureYielded &&
+            (_pointer.IsAnyButtonDown() || _portal.IsActive))
+        {
+            // Never reacquire input in the middle of the capture selection drag.
+            // If releasing the owned clip failed, retry before restoring Portal.
+            requested = true;
+        }
+
+        if (requested && !_captureYielded)
+        {
+            _captureYielded = true;
+            _lastInactivePointerValid = false;
+            _d3dLoop?.SetContinuous(false);
+            _d3dLoop?.SetCursorSuppressed(true);
+            SessionDiagnostics.Write("CaptureInput yielded; Portal, backing guard and drag bridge paused.");
+            MarkInput();
+        }
+
+        if (_captureYielded && _portal.IsActive && now >= _nextCaptureClipRetry)
+        {
+            _nextCaptureClipRetry = now + 250;
+            _portal.YieldToDesktop();
+        }
+
+        if (!requested && _captureYielded)
+        {
+            _captureYielded = false;
+            _lastInactivePointerValid = false;
+            _d3dLoop?.SetCursorSuppressed(false);
+            SessionDiagnostics.Write("CaptureInput resumed; normal Portal entry enabled.");
+            MarkInput();
+        }
     }
 
     private void AdjustInterval()
@@ -1252,6 +1335,8 @@ internal sealed class MirrorSessionForm : Form
         NativeMethods.UnregisterHotKey(
             Handle,
             HotKeyMode);
+
+        NativeMethods.UnregisterHotKey(Handle, HotKeyCaptureYield);
 
         _portal.Activity -=
             Portal_Activity;
