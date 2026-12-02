@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.21.2",
+    [string]$Version = "",
     [ValidateSet("win-x64", "win-arm64")]
     [string]$Runtime = "win-x64"
 )
@@ -15,6 +15,10 @@ function Get-VqmSha256 {
 
 
 $root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $Version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'versions.json') -Raw | ConvertFrom-Json).developmentVersion
+}
+if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw 'Invalid version.' }
 $dotnet = Get-Command dotnet.exe -ErrorAction SilentlyContinue
 
 if (-not $dotnet) {

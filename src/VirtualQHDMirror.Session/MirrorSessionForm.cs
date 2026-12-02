@@ -16,14 +16,17 @@ internal sealed class MirrorSessionForm : Form
         "VirtualQHDMirror .NET Session";
 
     private const uint WmHotKey = 0x0312;
+    internal const int WmCaptureShortcut = 0x8000 + 0x56;
 
     private const int HotKeyExit = 1;
     private const int HotKeyMode = 4;
+    private const int HotKeyCaptureYield = 5;
 
     private const uint ModAlt = 0x0001;
     private const uint ModControl = 0x0002;
 
     private const uint VkF9 = 0x78;
+    private const uint VkF10 = 0x79;
     private const uint VkF12 = 0x7B;
 
     private const int WsExNoActivate = 0x08000000;
@@ -41,7 +44,7 @@ internal sealed class MirrorSessionForm : Form
     private readonly PixelRect _sourceRect;
     private readonly PixelRect _destinationRect;
     private readonly IReadOnlyList<PixelRect> _logicalMonitorRects;
-    private readonly GdiMirrorRenderer _gdiRenderer;
+    private GdiMirrorRenderer _gdiRenderer;
     private D3D11PresentationLoop? _d3dLoop;
     private readonly WindowsPointerInjector _pointer;
     private readonly PortalInputController _portal;
@@ -58,6 +61,19 @@ internal sealed class MirrorSessionForm : Form
     private bool _cursorUpdateDisabled;
     private bool _usingD3D11;
     private int _consecutiveRenderFailures;
+    private long _nextGdiRetry;
+    private bool _desktopSuspended;
+    private bool _releaseClipOnReturn;
+    private long _nextDesktopProbe;
+    private bool _desktopProbeLogged;
+    private readonly CaptureOverlayProbe _captureProbe = new();
+    private CaptureShortcutObserver? _captureShortcutObserver;
+    private long _captureShortcutUntil;
+    private bool _captureYielded;
+    private bool _manualCaptureYield;
+    private long _captureHoldUntil;
+    private long _nextCaptureProbe;
+    private long _nextCaptureClipRetry;
     private DateTimeOffset _lastD3DStats =
         DateTimeOffset.UtcNow;
 
@@ -192,6 +208,17 @@ internal sealed class MirrorSessionForm : Form
     protected override void WndProc(
         ref Message message)
     {
+        if (message.Msg == WmCaptureShortcut)
+        {
+            if (!_cleanupStarted && CheckInputDesktop(force: true))
+            {
+                _captureShortcutUntil = Environment.TickCount64 + 3000;
+                SessionDiagnostics.Write("CaptureInput Windows capture shortcut observed; pre-yielding.");
+                RefreshCaptureInput(force: true);
+            }
+            return;
+        }
+
         if (message.Msg == WmHotKey)
         {
             var id =
@@ -200,6 +227,17 @@ internal sealed class MirrorSessionForm : Form
             if (id == HotKeyExit)
             {
                 Close();
+                return;
+            }
+
+            if (id == HotKeyCaptureYield)
+            {
+                if (CheckInputDesktop(force: true))
+                {
+                    _manualCaptureYield = !_manualCaptureYield;
+                    SessionDiagnostics.Write($"CaptureInput manual={_manualCaptureYield}");
+                    RefreshCaptureInput(force: true);
+                }
                 return;
             }
 
@@ -245,6 +283,8 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseMove(
         MouseEventArgs e)
     {
+        if (!CanUsePortalInput()) return;
+
         MarkInput();
 
         var local =
@@ -280,6 +320,8 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseDown(
         MouseEventArgs e)
     {
+        if (!CanUsePortalInput()) return;
+
         MarkInput();
 
         var local =
@@ -323,6 +365,8 @@ internal sealed class MirrorSessionForm : Form
     protected override void OnMouseWheel(
         MouseEventArgs e)
     {
+        if (!CanUsePortalInput()) return;
+
         MarkInput();
 
         var local =
@@ -518,6 +562,14 @@ internal sealed class MirrorSessionForm : Form
             ModControl | ModAlt,
             VkF9);
 
+        if (!NativeMethods.RegisterHotKey(
+            Handle, HotKeyCaptureYield, ModControl | ModAlt | 0x4000u /* MOD_NOREPEAT */, VkF10))
+        {
+            SessionDiagnostics.Write("CaptureInput manual Ctrl+Alt+F10 registration failed.");
+        }
+
+        _captureShortcutObserver = new CaptureShortcutObserver(Handle);
+
         ApplyInterval(
             MinimumFullFrameIntervalMilliseconds);
 
@@ -546,6 +598,7 @@ internal sealed class MirrorSessionForm : Form
         object? sender,
         EventArgs e)
     {
+        if (!CheckInputDesktop()) return;
         AdjustInterval();
 
         if (_usingD3D11)
@@ -579,6 +632,8 @@ internal sealed class MirrorSessionForm : Form
             _cursorTimer.Stop();
             return;
         }
+
+        if (!CanUsePortalInput()) return;
 
         TracePointerState(
             "cursor-poll");
@@ -679,7 +734,8 @@ internal sealed class MirrorSessionForm : Form
     {
         if (_cleanupStarted ||
             ClientSize.Width <= 0 ||
-            ClientSize.Height <= 0)
+            ClientSize.Height <= 0 ||
+            !CheckInputDesktop())
         {
             return;
         }
@@ -695,43 +751,197 @@ internal sealed class MirrorSessionForm : Form
             }
         }
 
+        if (Environment.TickCount64 < _nextGdiRetry) return;
+
         GdiRenderFrameResult result;
 
         try
         {
+            if (_consecutiveRenderFailures > 0)
+            {
+                RecreateGdiRenderer();
+            }
+
             result =
                 _gdiRenderer.RenderFrame(
                     ClientSize.Width,
-                    ClientSize.Height);
+                    ClientSize.Height,
+                    suppressCursor: _captureYielded);
         }
-        catch
+        catch (Exception exception)
         {
-            RegisterRenderFailure();
+            RegisterRenderFailure($"hr=0x{exception.HResult:X8}; {exception.Message}");
             return;
         }
 
         if (!result.Success)
         {
-            RegisterRenderFailure();
+            RegisterRenderFailure($"nativeError={result.NativeError}");
             return;
         }
 
+        if (_consecutiveRenderFailures > 0)
+            SessionDiagnostics.Write("CaptureRecovery GDI restored.");
         _consecutiveRenderFailures = 0;
+        _nextGdiRetry = 0;
     }
 
-    private void RegisterRenderFailure()
+    private void RecreateGdiRenderer()
     {
-        _consecutiveRenderFailures++;
-
-        if (_consecutiveRenderFailures < 5)
+        var replacement = new GdiMirrorRenderer(
+            _source.SourceName, _source.X, _source.Y, _source.Width, _source.Height);
+        try
         {
-            return;
+            replacement.AttachDestination(Handle);
         }
+        catch
+        {
+            replacement.Dispose();
+            throw;
+        }
+        var old = _gdiRenderer;
+        _gdiRenderer = replacement;
+        old.Dispose();
+        _cursorUpdateDisabled = false;
+    }
+
+    private void RegisterRenderFailure(string reason = "fallback activation failed")
+    {
+        if (!CheckInputDesktop()) return;
+        _consecutiveRenderFailures++;
+        var delay = Math.Min(5000, 250 << Math.Min(_consecutiveRenderFailures - 1, 5));
+        _nextGdiRetry = Environment.TickCount64 + delay;
+        SessionDiagnostics.Write(
+            $"CaptureRecovery GDI failure={_consecutiveRenderFailures}; delayMs={delay}; {reason}");
+
+        // Preserve the existing permanent-failure guard, but no longer count
+        // five adjacent timer ticks as five independent attempts.
+        if (_consecutiveRenderFailures < 6) return;
 
         RenderFailureOccurred = true;
-        SessionDiagnostics.Write(
-            "Five consecutive GDI fallback render failures detected; closing session.");
+        SessionDiagnostics.Write("Repeated GDI recovery failures on active desktop; closing session.");
         Close();
+    }
+
+    private bool CheckInputDesktop(bool force = false)
+    {
+        var now = Environment.TickCount64;
+        if (!force && now < _nextDesktopProbe) return !_desktopSuspended;
+        _nextDesktopProbe = now + 100;
+
+        var desktop = NativeMethods.GetThreadDesktop(NativeMethods.GetCurrentThreadId());
+        if (desktop == IntPtr.Zero ||
+            !NativeMethods.GetUserObjectInformationW(desktop, 6 /* UOI_IO */,
+                out var receivesInput, sizeof(int), out _))
+        {
+            if (!_desktopProbeLogged)
+            {
+                _desktopProbeLogged = true;
+                SessionDiagnostics.Write($"CaptureRecovery desktop probe unavailable: {Marshal.GetLastWin32Error()}");
+            }
+            // Do not infer a switch from a failed probe.
+            return !_desktopSuspended;
+        }
+
+        if (receivesInput == 0)
+        {
+            if (!_desktopSuspended)
+            {
+                _desktopSuspended = true;
+                _captureShortcutUntil = 0;
+                _captureHoldUntil = 0;
+                _releaseClipOnReturn = _portal.SuspendWithoutWarp();
+                _d3dLoop?.SetContinuous(false);
+                _d3dLoop?.SetSuspended(true);
+                SessionDiagnostics.Write("CaptureRecovery input desktop suspended.");
+            }
+            return false;
+        }
+
+        if (_desktopSuspended)
+        {
+            _desktopSuspended = false;
+            if (_releaseClipOnReturn &&
+                _pointer.TryGetClipRect(out var clip) && clip == _sourceRect)
+            {
+                _pointer.ReleaseClip();
+            }
+            _releaseClipOnReturn = false;
+            _consecutiveRenderFailures = 0;
+            _nextGdiRetry = 0;
+            _lastInactivePointerValid = false;
+            _d3dLoop?.SetSuspended(false);
+            _nextCaptureProbe = 0;
+            _d3dLoop?.RequestFrame();
+            SessionDiagnostics.Write("CaptureRecovery input desktop resumed.");
+        }
+
+        return true;
+    }
+
+    private bool CanUsePortalInput()
+    {
+        if (_cleanupStarted || !CheckInputDesktop()) return false;
+        RefreshCaptureInput();
+        return !_captureYielded;
+    }
+
+    private void RefreshCaptureInput(bool force = false)
+    {
+        var now = Environment.TickCount64;
+        if (force || now >= _nextCaptureProbe)
+        {
+            _nextCaptureProbe = now + 50;
+            if (_captureProbe.TryFindOverlay(now, now < _captureShortcutUntil, out var reason))
+            {
+                if (_captureHoldUntil <= now)
+                    SessionDiagnostics.Write($"CaptureInput overlay detected: {reason}");
+                _captureHoldUntil = now + 500;
+                // After a verified overlay appears, use its lifetime rather
+                // than the initial shortcut grace period.
+                _captureShortcutUntil = 0;
+            }
+        }
+
+        var requested = _manualCaptureYield ||
+            now < _captureHoldUntil || now < _captureShortcutUntil;
+        if (!requested && _captureYielded &&
+            _pointer.IsAnyButtonDown())
+        {
+            // Never reacquire input in the middle of the capture selection drag.
+             requested = true;
+        }
+
+        if (requested && !_captureYielded)
+        {
+            _captureYielded = true;
+            _lastInactivePointerValid = false;
+            _d3dLoop?.SetContinuous(false);
+            _d3dLoop?.SetCursorSuppressed(true);
+            SessionDiagnostics.Write("CaptureInput yielded; Portal, backing guard and drag bridge paused.");
+            MarkInput();
+        }
+
+        if (requested && _captureYielded && now >= _nextCaptureClipRetry)
+        {
+            _nextCaptureClipRetry = now + 250;
+            if (_portal.IsActive)
+                _portal.YieldToDesktop();
+            else if (_pointer.TryGetCursorPosition(out var position) &&
+                     _sourceRect.Contains(position))
+                _portal.RedirectBackingSourceIfInactive();
+        }
+
+        if (!requested && _captureYielded)
+        {
+            _captureYielded = false;
+            _lastInactivePointerValid = false;
+            _d3dLoop?.SetCursorSuppressed(false);
+            if (_portal.IsActive)
+                BeginPortalCursorPolling();
+            SessionDiagnostics.Write("CaptureInput resumed; normal Portal entry enabled.");
+            MarkInput();
+        }
     }
 
     private void AdjustInterval()
@@ -1106,7 +1316,7 @@ internal sealed class MirrorSessionForm : Form
                 0);
 
         SessionDiagnostics.Write(
-            $"D3D11 stats: presents={stats.PresentedFrames}; desktopFrames={stats.DesktopFrames}; acquireTimeouts={stats.AcquireTimeouts}; pointerShapes={stats.PointerShapeUpdates}; pointerVisible={stats.PointerVisible}; frameUpdated={stats.LastDesktopFrameUpdated}; frameMs={stats.FrameCostMilliseconds:F2}; smoothMs={stats.SmoothedFrameCostMilliseconds:F2}; privateMB={process.PrivateMemorySize64 / 1048576.0:F1}; workingMB={process.WorkingSet64 / 1048576.0:F1}; handles={process.HandleCount}; gdiObjects={gdiObjects}.");
+            $"D3D11 stats: recovering={loop.IsRecovering}; presents={stats.PresentedFrames}; desktopFrames={stats.DesktopFrames}; acquireTimeouts={stats.AcquireTimeouts}; pointerShapes={stats.PointerShapeUpdates}; pointerVisible={stats.PointerVisible}; frameUpdated={stats.LastDesktopFrameUpdated}; frameMs={stats.FrameCostMilliseconds:F2}; smoothMs={stats.SmoothedFrameCostMilliseconds:F2}; privateMB={process.PrivateMemorySize64 / 1048576.0:F1}; workingMB={process.WorkingSet64 / 1048576.0:F1}; handles={process.HandleCount}; gdiObjects={gdiObjects}.");
     }
 
     private void ApplyDwmIsolation()
@@ -1153,9 +1363,15 @@ internal sealed class MirrorSessionForm : Form
             Handle,
             HotKeyMode);
 
+        NativeMethods.UnregisterHotKey(Handle, HotKeyCaptureYield);
+        _captureShortcutObserver?.Dispose();
+        _captureShortcutObserver = null;
+
         _portal.Activity -=
             Portal_Activity;
 
+        CheckInputDesktop(force: true);
+        if (_desktopSuspended) _portal.SuspendWithoutWarp();
         _portal.Dispose();
 
         try
@@ -1217,6 +1433,17 @@ internal sealed class MirrorSessionForm : Form
 
     private static class NativeMethods
     {
+        [DllImport("kernel32.dll")]
+        internal static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern IntPtr GetThreadDesktop(uint threadId);
+
+        [DllImport("user32.dll", SetLastError = true, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool GetUserObjectInformationW(
+            IntPtr handle, int index, out int information, int length, out uint needed);
+
         [DllImport(
             "user32.dll",
             SetLastError = true)]

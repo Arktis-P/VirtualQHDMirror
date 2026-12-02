@@ -331,7 +331,8 @@ internal sealed class D3D11MirrorRenderer : IDisposable
 
     public D3D11RenderFrameResult RenderFrame(
         int destinationWidth,
-        int destinationHeight)
+        int destinationHeight,
+        bool suppressCursor = false)
     {
         EnsureReady();
 
@@ -354,14 +355,14 @@ internal sealed class D3D11MirrorRenderer : IDisposable
         if (!_hasDesktopFrame ||
             _frameView is null)
         {
-            throw new InvalidOperationException(
-                "Desktop Duplication did not provide an initial frame.");
+            // A timeout before the initial frame is not a fatal renderer error.
+            // Never present an uninitialized texture.
+            return new D3D11RenderFrameResult(false, false, false, 0, _smoothedFrameCostMilliseconds);
         }
 
         UpdateCursorConstants(
-            BuildCursorConstants(
-                destinationWidth,
-                destinationHeight));
+            suppressCursor ? CursorConstants.Hidden :
+                BuildCursorConstants(destinationWidth, destinationHeight));
 
         var context =
             _context!;

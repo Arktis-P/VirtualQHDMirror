@@ -40,7 +40,7 @@ The repository-wide resource rules in `docs/REPOSITORY_OPERATION_RULES.md` are m
 In particular:
 
 - Do not use GitHub Actions or hosted CI for validation unless the repository owner explicitly requests a specific remote run.
-- Prefer local build, test, static validation, and reusable local scripts.
+- Prefer source/static checks at intermediate checkpoints. The owner requires explicit authorization for compilation, builds, packaging and release; never auto-build on launch. Follow the updated repository operation rules.
 - If local validation is unavailable, report that limitation and wait for the repository owner's local result; do not substitute remote CI.
 - Normal checkpoints may create as many focused local commits as needed.
 - A major checkpoint permits at most **one remote push/ref update**. Accumulate commits locally, validate them, then push once.
@@ -52,14 +52,14 @@ Exceptions require an explicit user request or an urgent recovery/hotfix where d
 ## Repository baseline
 
 - Stable runnable fallback: `archive/v0.14.1/`
-- Current package version: `v0.21.2`
-- Current release build entry: `build-release.cmd` → `scripts/build-release.ps1`
-- Current root runtime entry: `run.cmd` → built `artifacts/release/v0.21.2/win-x64/VirtualQHDMirror.exe`
+- Current development version: `scripts/versions.json` (v0.23.0); previous stable package v0.22 / tag v0.22.0.
+- Generic build: `build.cmd` (QA), `build.cmd release` (package); `build-release.cmd` is a compatibility alias.
+- Generic runtime: `run.cmd` (QA), `run.cmd release` (package), `run-legacy.cmd` (previous published package only).
 - Historical development launchers: `archive/launchers/`
 - Public-release v0.20 baseline: `main` / `gpt/public-release-v0.20` (closed)
 - Stable v0.21.0 checkpoint: `release/v0.21.0`
 - v0.21.1 logical-cursor checkpoint branch: `gpt/public-release-v0.21.1`
-- Active v0.21.2 branch: `gpt/public-release-v0.21.2`
+- Active development branch: `gpt/workspace` (v0.23.0).
 - v0.21 cursor-presentation handoff: `docs/V021_HANDOFF.md`
 - v0.21.1 logical cursor topology: `docs/V0211_LOGICAL_CURSOR_TOPOLOGY.md`
 - v0.21.2 native drag bridge: `docs/V0212_NATIVE_DRAG_BRIDGE.md`
@@ -75,7 +75,7 @@ Exceptions require an explicit user request or an urgent recovery/hotfix where d
 
 Archived version directories are frozen snapshots. Do not rewrite their internal layout merely to match current repository conventions.
 
-Keep `archive/v0.14.1/` intact as the legacy rollback reference. The active root `run.cmd` now targets the locally built v0.21.2 package; do not restore version-specific development launchers to the repository root.
+Keep `archive/v0.14.1/` intact as the legacy rollback reference. Update `scripts/versions.json` at version transitions, preserving the prior verified package. Do not restore or create version-specific root launchers; never auto-build on launch.
 
 
 ## Public driver policy

@@ -13,4 +13,4 @@ They are preserved for historical comparison and rollback diagnosis only.
 
 The archived PowerShell launchers were written assuming they lived in the repository root. They are intentionally preserved as historical source rather than maintained as the active execution path.
 
-Current development/release packaging uses the root `build-release.cmd` and `scripts/build-release.ps1`. The built user entry point is `VirtualQHDMirror.exe`.
+v0.22 and v0.23.0 launch/build wrappers are archived below as historical source. Version-bound v0.22 installer/release scripts are retained under `v0.22/scripts/`; their root-relative assumptions are historical, not runnable from this location. Driver diagnostics/planner scripts remain active. Use generic root `build.cmd`, `run.cmd`, `run-legacy.cmd` and `scripts/versions.json` instead. Existing binaries/artifacts are not deleted.

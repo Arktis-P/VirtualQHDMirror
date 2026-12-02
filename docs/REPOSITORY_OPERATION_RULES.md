@@ -19,6 +19,8 @@ Rules:
 
 ## 2. Local validation first
 
+Owner instruction (2026-12-02): do not compile, build, publish, or package at intermediate development checkpoints unless explicitly requested. Use source/static review instead; record runtime/build validation as NOT_RUN. Preparing an explicit build launcher is permitted; do not run it automatically. Compile once for user-requested integrated QA or final version closeout. Existing remote CI prohibition still applies.
+
 Before a remote push at a major checkpoint:
 
 - run the relevant local build/test/static checks when the environment supports them,

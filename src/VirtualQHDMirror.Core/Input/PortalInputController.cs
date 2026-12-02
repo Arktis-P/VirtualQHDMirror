@@ -260,6 +260,58 @@ public sealed class PortalInputController : IDisposable
         return PortalUpdateState.Active;
     }
 
+    // Desktop switches must not inject input or warp the pointer on a protected desktop.
+    // The caller releases a still-owned clip only after its desktop is active again.
+    public bool SuspendWithoutWarp()
+    {
+        EnsureNotDisposed();
+        if (!IsActive) return false;
+        ResetState();
+        Trace("suspended for desktop switch without pointer warp");
+        return true;
+    }
+
+    /// <summary>Release VQM input ownership for a normal-desktop capture overlay.</summary>
+    public bool YieldToDesktop()
+    {
+        EnsureNotDisposed();
+        if (!IsActive) return true;
+
+        // Do not replace a clip that another application has already acquired.
+        if (!_pointer.TryGetClipRect(out var clip) ||
+            (clip == _geometry.Source && !_pointer.ReleaseClip()))
+        {
+            Trace("capture yield: owned clip query/release failed");
+            return false;
+        }
+
+        if (!_pointer.TryGetCursorPosition(out var current))
+        {
+            Trace("capture yield: pointer position unavailable");
+            return false;
+        }
+
+        // Only move a pointer actually on the backing source, never one
+        // already on another physical monitor. No synthetic button events.
+        if (_geometry.IsSourcePoint(current))
+        {
+            var target = _geometry.MapSourceToDestination(current);
+            var moved = _pointer.SetPosition(target);
+            var verified = _pointer.TryGetCursorPosition(out var after) &&
+                _geometry.Destination.Contains(after);
+            Trace($"capture yield: source={FormatPoint(current)} target={FormatPoint(target)} moved={moved}; verified={verified}");
+            if (!moved || !verified) return false;
+        }
+        else
+        {
+            Trace("capture yield: physical pointer already outside source");
+        }
+
+        ResetState();
+        RaiseActivity();
+        return true;
+    }
+
     public void EndToDestination()
     {
         EnsureNotDisposed();

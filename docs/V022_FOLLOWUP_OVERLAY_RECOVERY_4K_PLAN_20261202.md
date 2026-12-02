@@ -136,3 +136,6 @@ Microsoft API 문서는 이번 갱신에서 온라인으로 재확인했다. Des
 - Microsoft, `DuplicateOutput` / secure desktop 제한: https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgioutput1-duplicateoutput
 - Microsoft, Indirect Display Driver 개요: https://learn.microsoft.com/en-us/windows-hardware/drivers/display/indirect-display-driver-model-overview
 - VQM 소스: `src/VirtualQHDMirror.Session/{D3D11MirrorRenderer,D3D11PresentationLoop,MirrorSessionForm}.cs` 및 `docs/V022_STAGE_B_MONITOR_COUNT.md`
+
+## 2026-12-02 — first v0.23.0 closeout decision (supersedes earlier release scope)
+Owner confirmed system alert recovery and screenshot operation. A/B accepted for initial v0.23.0 closeout; 4K (C) explicitly remains pending for a later development checkpoint, version to be determined. Initial release packaging retry pending after PowerShell syntax fix. No merge/tag/publish until package verification. P0 = investigation only; A/B = functional implementation. See `docs/V023_CAPTURE_AND_LAUNCHER_FOLLOWUP_20261202.md`.
